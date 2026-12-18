@@ -1,0 +1,29 @@
+{
+  "name": "bioguard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BioGuard: Đại Chiến Hệ Miễn Dịch - Game phòng thủ giáo dục miễn dịch học (Node.js + React)",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"node --watch server/index.js\" \"vite\"",
+    "build": "vite build",
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "lucide-react": "^1.94.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "autoprefixer": "^10.7.1",
+    "concurrently": "^10.1.0",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^3.4.19",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21"
+  }
+}
