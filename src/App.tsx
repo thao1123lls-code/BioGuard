@@ -24,7 +24,9 @@ import {
   Star,
   Home,
   Crosshair,
-  Flame
+  Flame,
+  Maximize,
+  Minimize
 } from 'lucide-react';
 import { postScore, fetchLeaderboard, type ScoreResult, type LeaderRow } from './api';
 
@@ -662,6 +664,47 @@ export default function App() {
   const [boardRows, setBoardRows] = useState<LeaderRow[] | null>(null);
   const [boardError, setBoardError] = useState('');
 
+  // Hỗ trợ cảm ứng, toàn màn hình, gợi ý xoay ngang
+  const pointerTypeRef = useRef<string>('mouse');
+  const [touchPending, setTouchPending] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [portraitPhone, setPortraitPhone] = useState(false);
+  const [hideRotateHint, setHideRotateHint] = useState(false);
+  const canFullscreen = typeof document !== 'undefined' && !!document.fullscreenEnabled;
+
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: portrait) and (max-width: 700px)');
+    const updOrient = () => setPortraitPhone(mq.matches);
+    updOrient();
+    mq.addEventListener('change', updOrient);
+    const onFs = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFs);
+    // Tự tạm dừng khi chuyển tab / khóa màn hình điện thoại
+    const onVis = () => {
+      if (document.hidden) setIsPaused(true);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      mq.removeEventListener('change', updOrient);
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      return;
+    }
+    document.documentElement
+      .requestFullscreen()
+      .then(() => {
+        const o = screen.orientation as unknown as { lock?: (m: string) => Promise<void> };
+        o.lock?.('landscape').catch(() => {});
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     playerNameRef.current = playerName;
     try {
@@ -831,6 +874,7 @@ export default function App() {
   }, [isMuted]);
   useEffect(() => {
     gameRef.current.placingType = placingType;
+    if (!placingType) setTouchPending(false);
   }, [placingType]);
   useEffect(() => {
     gameRef.current.selectedTowerId = selectedTowerId;
@@ -1068,14 +1112,18 @@ export default function App() {
     gameRef.current.mousePos = getCanvasCoords(e);
   };
 
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // Xử lý một điểm chạm/click. Trên cảm ứng: chạm để xem trước, bấm "Đặt tháp" để xác nhận.
+  const handleCanvasPoint = (pt: Point, confirmed = false) => {
     if (screenMode !== 'playing' || gameRef.current.gameStatus !== 'playing') return;
-    const pt = getCanvasCoords(e);
-    if (!pt) return;
     const g = gameRef.current;
     const lvl = LEVELS[g.levelIdx];
 
     if (g.placingType) {
+      if (pointerTypeRef.current === 'touch' && !confirmed) {
+        g.mousePos = pt;
+        setTouchPending(true);
+        return;
+      }
       const cfg = TOWER_CONFIGS[g.placingType];
       if (!isPlacementValid(pt.x, pt.y, lvl.path, g.towers)) {
         showToast('Vị trí không hợp lệ! Hãy đặt ngoài lòng mạch máu và không đè tháp khác.', 'warning');
@@ -1106,8 +1154,16 @@ export default function App() {
     }
 
     // Chọn tháp đã đặt để nâng cấp / bán
-    const clickedTower = g.towers.find((t) => Math.hypot(t.x - pt.x, t.y - pt.y) <= 26);
+    // Vùng chọn tháp tối thiểu ~24px trên màn hình để ngón tay dễ chạm
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const scale = rect && rect.width > 0 ? rect.width / CANVAS_W : 1;
+    const hitR = Math.max(26, 24 / scale);
+    const clickedTower = g.towers.find((t) => Math.hypot(t.x - pt.x, t.y - pt.y) <= hitR);
     setSelectedTowerId(clickedTower ? clickedTower.id : null);
+  };
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const pt = getCanvasCoords(e);
+    if (pt) handleCanvasPoint(pt);
   };
 
   // ============================================================================
@@ -1470,7 +1526,8 @@ export default function App() {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const dpr = window.devicePixelRatio || 1;
+      const cssW = canvas.getBoundingClientRect().width || CANVAS_W;
+      const dpr = Math.min(2.5, Math.max(1, (cssW * (window.devicePixelRatio || 1)) / CANVAS_W));
       const targetW = Math.round(CANVAS_W * dpr);
       const targetH = Math.round(CANVAS_H * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -1971,12 +2028,23 @@ export default function App() {
   // 7. GIAO DIỆN GLASSMORPHISM MEDICAL SCI-FI
   // ============================================================================
   return (
-    <div className="min-h-screen bg-[#09030f] text-slate-100 flex flex-col items-center justify-center p-2 sm:p-4 font-sans select-none relative overflow-hidden">
+    <div
+      className="game-root min-h-[100dvh] bg-[#09030f] text-slate-100 flex flex-col items-center justify-center py-1.5 sm:py-4 font-sans select-none relative overflow-hidden"
+      style={{ paddingLeft: 'max(var(--pad), env(safe-area-inset-left))', paddingRight: 'max(var(--pad), env(safe-area-inset-right))' }}
+    >
       {/* Khung chính */}
-      <div className="w-full max-w-5xl flex flex-col gap-2.5 z-10">
+      <div className={`game-frame ${screenMode === 'playing' ? 'is-playing' : ''} w-full flex flex-col gap-1.5 sm:gap-2.5 z-10`}>
+        {portraitPhone && screenMode === 'playing' && !hideRotateHint && (
+          <div className="flex items-center justify-between gap-2 text-[11px] bg-cyan-950/70 border border-cyan-400/40 text-cyan-200 rounded-xl px-3 py-1.5">
+            <span>Xoay ngang điện thoại để màn chơi to và dễ thao tác hơn.</span>
+            <button onClick={() => setHideRotateHint(true)} className="font-bold text-cyan-100 cursor-pointer">
+              Đóng
+            </button>
+          </div>
+        )}
         {/* ==================== TOP HUD (KHI ĐANG CHƠI) ==================== */}
         {screenMode === 'playing' && (
-          <header className="bg-slate-900/75 backdrop-blur-xl border border-rose-500/30 rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 shadow-xl shadow-rose-950/40">
+          <header className="hud-bar bg-slate-900/75 backdrop-blur-xl border border-rose-500/30 rounded-2xl px-2 sm:px-3.5 py-1.5 sm:py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2.5 shadow-xl shadow-rose-950/40">
             <div className="flex items-center gap-2.5">
               <button
                 onClick={() => setScreenMode('title')}
@@ -1986,7 +2054,7 @@ export default function App() {
                 <Home className="w-4 h-4" />
               </button>
               <div>
-                <h1 className="text-sm font-extrabold text-white leading-tight">{currentLevel.name}</h1>
+                <h1 className="text-xs sm:text-sm font-extrabold text-white leading-tight">{currentLevel.name}</h1>
                 <p className="text-[11px] text-rose-300 font-medium">
                   Đợt {wave}/{currentLevel.waves.length} • Đã diệt: {killsCount}
                 </p>
@@ -2017,7 +2085,7 @@ export default function App() {
               </div>
 
               {/* Thanh Nguy cơ Kháng thuốc */}
-              <div className="flex flex-col min-w-[125px] bg-slate-800/80 border border-slate-700 px-2.5 py-1 rounded-xl">
+              <div className="flex flex-col min-w-[96px] sm:min-w-[125px] bg-slate-800/80 border border-slate-700 px-2.5 py-1 rounded-xl">
                 <div className="flex justify-between text-[10px] font-bold">
                   <span className="text-slate-300 flex items-center gap-1">
                     <AlertTriangle className="w-3 h-3 text-amber-400" /> Kháng thuốc
@@ -2042,7 +2110,10 @@ export default function App() {
                 disabled={gameStatus !== 'playing' || wave >= currentLevel.waves.length}
                 className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-orange-500 hover:from-rose-400 hover:to-orange-400 disabled:opacity-40 text-white font-extrabold text-xs shadow-md cursor-pointer"
               >
-                {wave === 0 ? 'Bắt đầu Đợt 1' : wave < currentLevel.waves.length ? 'Gọi Đợt Sớm' : 'Đợt Cuối'}
+                <span className="hidden sm:inline">
+                  {wave === 0 ? 'Bắt đầu Đợt 1' : wave < currentLevel.waves.length ? 'Gọi Đợt Sớm' : 'Đợt Cuối'}
+                </span>
+                <span className="sm:hidden">{wave === 0 ? 'Bắt đầu' : wave < currentLevel.waves.length ? 'Gọi sớm' : 'Cuối'}</span>
               </button>
               <button
                 onClick={() => setGameSpeed(gameSpeed === 1 ? 2 : 1)}
@@ -2055,44 +2126,67 @@ export default function App() {
               </button>
               <button
                 onClick={() => setIsPaused(!isPaused)}
-                className="p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                className="p-2 sm:p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
               >
                 {isPaused ? <Play className="w-4 h-4 text-emerald-400" /> : <Pause className="w-4 h-4" />}
               </button>
               <button
                 onClick={() => setIsMuted(!isMuted)}
-                className="p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                className="p-2 sm:p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
               >
                 {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
               </button>
               <button
                 onClick={() => setShowWiki(true)}
-                className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-2 sm:py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
-                <BookOpen className="w-3.5 h-3.5" /> Wiki
+                <BookOpen className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Wiki</span>
               </button>
+              {canFullscreen && (
+                <button
+                  onClick={toggleFullscreen}
+                  title="Toàn màn hình"
+                  className="p-2 sm:p-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                >
+                  {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                </button>
+              )}
             </div>
           </header>
         )}
 
         {/* ==================== KHUNG CANVAS CHÍNH ==================== */}
-        <div className="relative w-full aspect-[1000/560] bg-[#09030f] rounded-3xl overflow-hidden border-2 border-rose-500/35 shadow-[0_0_50px_rgba(225,29,72,0.2)]">
+        <div className="game-stage relative w-full aspect-[1000/560] bg-[#09030f] rounded-3xl overflow-hidden border-2 border-rose-500/35 shadow-[0_0_50px_rgba(225,29,72,0.2)]">
           <canvas
             ref={canvasRef}
-            onMouseMove={handleCanvasMouseMove}
+            onPointerDown={(e) => {
+              pointerTypeRef.current = e.pointerType;
+            }}
+            onPointerMove={(e) => {
+              pointerTypeRef.current = e.pointerType;
+              if (e.pointerType !== 'touch') handleCanvasMouseMove(e);
+              else if (e.buttons > 0 && gameRef.current.placingType) {
+                const pt = getCanvasCoords(e);
+                if (pt) {
+                  gameRef.current.mousePos = pt;
+                  setTouchPending(true);
+                }
+              }
+            }}
             onClick={handleCanvasClick}
             onContextMenu={(e) => {
               e.preventDefault();
               setPlacingType(null);
               setSelectedTowerId(null);
             }}
-            className={`w-full h-full block ${placingType ? 'cursor-crosshair' : 'cursor-pointer'}`}
+            className={`w-full h-full block touch-none ${placingType ? 'cursor-crosshair' : 'cursor-pointer'}`}
           />
 
           {/* ==================== MÀN HÌNH TIÊU ĐỀ (ANIMATED TITLE SCREEN) ==================== */}
           {screenMode === 'title' && (
-            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-5 bg-slate-950/45 backdrop-blur-[2px]">
-              <div className="text-center mb-6">
+            <div className="title-overlay inset-0 z-20 flex flex-col items-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-[2px]">
+              <div className="my-auto w-full flex flex-col items-center">
+              <div className="text-center mb-3 sm:mb-6">
                 <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 text-xs font-bold mb-3">
                   <Sparkles className="w-3.5 h-3.5" /> EdTech • HealthTech Tower Defense
                 </div>
@@ -2105,7 +2199,7 @@ export default function App() {
               </div>
 
               {/* Chọn 3 Màn chơi */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full max-w-3xl mb-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 w-full max-w-3xl mb-3 sm:mb-5">
                 {LEVELS.map((lvl, idx) => (
                   <button
                     key={lvl.id}
@@ -2156,6 +2250,7 @@ export default function App() {
                   <BookOpen className="w-4 h-4" /> Bio-Wiki
                 </button>
               </div>
+              </div>
             </div>
           )}
 
@@ -2191,7 +2286,7 @@ export default function App() {
           {/* Toast thông báo */}
           {screenMode === 'playing' && toast && (
             <div
-              className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border text-xs font-semibold shadow-xl backdrop-blur-md flex items-center gap-2 max-w-[90%] ${
+              className={`game-toast absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border text-xs font-semibold shadow-xl backdrop-blur-md flex items-center gap-2 max-w-[90%] ${
                 toast.type === 'warning'
                   ? 'bg-rose-950/90 border-rose-500 text-rose-200'
                   : toast.type === 'success'
@@ -2205,16 +2300,41 @@ export default function App() {
           )}
 
           {/* Gợi ý đang ở chế độ đặt tháp */}
-          {screenMode === 'playing' && placingType && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 bg-cyan-950/90 border border-cyan-400/60 text-cyan-200 px-4 py-1.5 rounded-full text-xs font-bold flex items-center gap-2">
-              <Crosshair className="w-4 h-4" />
-              Đang đặt: {TOWER_CONFIGS[placingType].name} — Nhấp vào vị trí xanh để đặt (Chuột phải để hủy)
+          {screenMode === 'playing' && placingType && !touchPending && (
+            <div className="pointer-events-none absolute bottom-1.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[96%] bg-cyan-950/90 border border-cyan-400/60 text-cyan-200 px-3 sm:px-4 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-bold flex items-center gap-2">
+              <Crosshair className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {TOWER_CONFIGS[placingType].name}:{' '}
+                <span className="[@media(pointer:coarse)]:hidden">nhấp vào vị trí xanh để đặt (chuột phải để hủy)</span>
+                <span className="hidden [@media(pointer:coarse)]:inline">chạm bản đồ để xem trước</span>
+              </span>
             </div>
           )}
 
           {/* TOWER INSPECTOR PANEL */}
+          {screenMode === 'playing' && placingType && touchPending && gameStatus === 'playing' && (
+            <div className="place-bar absolute bottom-1.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center justify-center gap-2 bg-slate-900/95 border border-cyan-400/50 rounded-2xl px-2.5 py-2 shadow-2xl">
+              <span className="text-[11px] text-cyan-200 hidden sm:inline">Kéo để chỉnh vị trí</span>
+              <button
+                onClick={() => {
+                  const mp = gameRef.current.mousePos;
+                  if (mp) handleCanvasPoint(mp, true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-extrabold text-xs cursor-pointer"
+              >
+                Đặt tháp
+              </button>
+              <button
+                onClick={() => setPlacingType(null)}
+                className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-600 text-slate-200 font-bold text-xs cursor-pointer"
+              >
+                Hủy
+              </button>
+            </div>
+          )}
+
           {screenMode === 'playing' && selectedTower && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 bg-slate-900/95 backdrop-blur-xl border border-cyan-400/40 rounded-2xl p-3.5 shadow-2xl w-[94%] max-w-lg">
+            <div className="tower-sheet absolute bottom-1.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 bg-slate-900/95 backdrop-blur-xl border border-cyan-400/40 rounded-2xl p-2 sm:p-3.5 shadow-2xl w-[96%] max-w-lg">
               <div className="flex items-start justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2.5">
                   <TowerIconSVG type={selectedTower.type} size={34} />
@@ -2223,7 +2343,7 @@ export default function App() {
                       {TOWER_CONFIGS[selectedTower.type].name}{' '}
                       <span className="text-amber-300 text-xs">Cấp {selectedTower.level}/3</span>
                     </h4>
-                    <p className="text-[11px] text-cyan-300 italic">{TOWER_CONFIGS[selectedTower.type].bioFact}</p>
+                    <p className="hidden sm:block text-[11px] text-cyan-300 italic">{TOWER_CONFIGS[selectedTower.type].bioFact}</p>
                   </div>
                 </div>
                 <button onClick={() => setSelectedTowerId(null)} className="text-slate-400 hover:text-white cursor-pointer">
@@ -2256,8 +2376,8 @@ export default function App() {
 
           {/* MÀN HÌNH THẮNG / THUA */}
           {screenMode === 'playing' && gameStatus !== 'playing' && (
-            <div className="absolute inset-0 z-40 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
-              <div className="bg-slate-900 border border-rose-500/40 rounded-3xl p-6 max-w-md w-full text-center space-y-4 shadow-2xl">
+            <div className="fixed inset-0 z-40 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-slate-900 border border-rose-500/40 rounded-3xl p-4 sm:p-6 max-w-md w-full max-h-[92dvh] overflow-y-auto text-center space-y-3 sm:space-y-4 shadow-2xl">
                 {gameStatus === 'won' ? (
                   <>
                     <div className="flex justify-center gap-2">
@@ -2334,9 +2454,9 @@ export default function App() {
 
         {/* ==================== BOTTOM TACTICAL DOCK (KHI ĐANG CHƠI) ==================== */}
         {screenMode === 'playing' && (
-          <footer className="bg-slate-900/75 backdrop-blur-xl border border-rose-500/30 rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xl">
+          <footer className="dock bg-slate-900/75 backdrop-blur-xl border border-rose-500/30 rounded-2xl p-1.5 sm:p-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xl">
             {/* 4 Thẻ Tháp Miễn Dịch */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1 min-w-[280px]">
+            <div className="dock-towers grid grid-cols-4 gap-1.5 sm:gap-2 flex-1 min-w-[250px]">
               {(Object.values(TOWER_CONFIGS) as TowerConfig[]).map((cfg) => {
                 const isSelected = placingType === cfg.id;
                 const canAfford = atp >= cfg.cost;
@@ -2347,7 +2467,7 @@ export default function App() {
                       setSelectedTowerId(null);
                       setPlacingType(isSelected ? null : cfg.id);
                     }}
-                    className={`relative p-2 rounded-xl border text-left transition flex items-center gap-2 cursor-pointer ${
+                    className={`relative p-1.5 sm:p-2 rounded-xl border text-left transition flex flex-col sm:flex-row items-center gap-0.5 sm:gap-2 cursor-pointer ${
                       isSelected
                         ? 'bg-cyan-500/20 border-cyan-400 ring-2 ring-cyan-400/40'
                         : canAfford
@@ -2355,12 +2475,12 @@ export default function App() {
                         : 'bg-slate-900/60 border-slate-800 opacity-55'
                     }`}
                   >
-                    <span className="absolute top-1 right-1.5 text-[9px] font-bold text-slate-500">[{cfg.keyShortcut}]</span>
+                    <span className="hidden sm:block absolute top-1 right-1.5 text-[9px] font-bold text-slate-500">[{cfg.keyShortcut}]</span>
                     <TowerIconSVG type={cfg.id} size={30} />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-white truncate">{cfg.shortName}</p>
+                    <div className="min-w-0 text-center sm:text-left">
+                      <p className="text-[10px] sm:text-xs font-bold text-white truncate">{cfg.shortName}</p>
                       <p className="text-[10px] text-amber-300 font-bold">{cfg.cost} ATP</p>
-                      <p className="text-[9px] text-slate-400 truncate">{cfg.role}</p>
+                      <p className="hidden sm:block text-[9px] text-slate-400 truncate">{cfg.role}</p>
                     </div>
                   </button>
                 );
@@ -2368,7 +2488,7 @@ export default function App() {
             </div>
 
             {/* 2 Kỹ năng Chủ động */}
-            <div className="flex items-center gap-2">
+            <div className="dock-skills flex items-center gap-2">
               <button
                 onClick={useVaccineSkill}
                 disabled={vaccineCd > 0 || gameStatus !== 'playing'}
@@ -2447,7 +2567,7 @@ export default function App() {
       {/* ==================== MODAL BÁCH KHOA MIỄN DỊCH (BIO-WIKI) ==================== */}
       {showWiki && (
         <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-indigo-500/40 rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-slate-900 border border-indigo-500/40 rounded-3xl max-w-2xl w-full max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl">
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <h2 className="text-base font-extrabold text-white flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-indigo-400" /> Bách Khoa Miễn Dịch (Bio-Wiki)

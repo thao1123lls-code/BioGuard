@@ -1,4 +1,98 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-body { margin: 0; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+}
+
+@layer components {
+  .game-root { --pad: 6px; }
+  @media (min-width: 640px) { .game-root { --pad: 16px; } }
+
+  /* Khung game co theo chiều cao màn hình để luôn vừa 1 màn (không phải cuộn) */
+  .game-frame {
+    --chrome: 190px;
+    max-width: min(1024px, calc((100dvh - var(--chrome)) * 1.7857));
+  }
+  @media (max-height: 520px) { .game-frame { --chrome: 118px; } }
+
+  /* Màn hình tiêu đề: nằm trong khung game trên màn lớn, phủ toàn màn hình & cuộn được trên màn nhỏ */
+  .title-overlay { position: absolute; display: flex; overflow-y: auto; }
+  @media (max-width: 767px), (max-height: 600px) {
+    .title-overlay { position: fixed; }
+  }
+}
+
+/* ===== Màn lớn: tận dụng nhiều không gian hơn ===== */
+.game-frame { max-width: min(1360px, calc((100dvh - var(--chrome)) * 1.7857)); }
+
+/* ===== Điện thoại NGANG: canvas tối đa, HUD một hàng, dock thành cột bên phải ===== */
+@media (max-height: 520px) and (orientation: landscape) {
+  .game-root { --dock: 190px; padding-top: 0 !important; padding-bottom: 0 !important; justify-content: flex-start !important; }
+  .game-frame.is-playing {
+    max-width: none; width: 100%; height: 100dvh;
+    display: grid; grid-template-columns: minmax(0, 1fr) var(--dock);
+    grid-template-rows: auto minmax(0, 1fr); gap: 4px; padding: 4px 0;
+  }
+  .game-frame.is-playing .hud-bar { grid-column: 1 / -1; flex-wrap: nowrap !important; gap: 6px !important; padding: 3px 8px !important; border-radius: 12px !important; }
+  .hud-bar > div:nth-child(2) { flex-wrap: nowrap !important; gap: 6px !important; }
+  .hud-bar svg[viewBox="0 0 40 16"] { display: none !important; }
+  .hud-bar button, .hud-bar span { white-space: nowrap; }
+  .game-toast { top: 6px !important; padding: 4px 10px !important; font-size: 11px !important; max-width: 70% !important; }
+  .dock .dock-skills > button { font-size: 11px !important; white-space: nowrap; }
+  .hud-bar h1 { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .game-frame.is-playing .game-stage {
+    grid-column: 1; grid-row: 2; justify-self: center; align-self: center;
+    width: min(calc(100vw - var(--dock) - 20px), calc((100dvh - 58px) * 1.7857)) !important;
+    height: auto !important; border-radius: 14px !important; border-width: 1px !important;
+  }
+  .game-frame.is-playing .dock {
+    grid-column: 2; grid-row: 2; flex-direction: column !important; flex-wrap: nowrap !important;
+    align-items: stretch !important; justify-content: flex-start !important; overflow-y: auto; padding: 4px !important; gap: 6px !important;
+  }
+  .dock .dock-towers { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; min-width: 0 !important; flex: none !important; }
+  .dock-towers button { flex-direction: column !important; gap: 2px !important; padding: 6px 2px !important; text-align: center; }
+  .dock-towers button > div { text-align: center !important; }
+  .dock-towers p { font-size: 10px !important; }
+  .dock-towers .hidden { display: none !important; }
+  .dock .dock-skills { width: 100%; }
+  .dock .dock-skills > button { flex: 1; justify-content: center; padding: 8px 4px !important; }
+}
+
+/* ===== Điện thoại DỌC: panel tháp & thanh xác nhận dạng bottom-sheet, dock to dễ bấm ===== */
+@media (max-width: 700px) and (orientation: portrait) {
+  .game-root { justify-content: flex-start !important; padding-top: max(6px, env(safe-area-inset-top)) !important; }
+  .tower-sheet, .place-bar {
+    position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    transform: none !important; width: 100% !important; max-width: none !important;
+    border-radius: 20px 20px 0 0 !important; padding-bottom: max(14px, env(safe-area-inset-bottom)) !important;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.6);
+  }
+  .place-bar button { flex: 1; padding-top: 14px !important; padding-bottom: 14px !important; font-size: 14px !important; }
+  .game-frame.is-playing { min-height: calc(100dvh - 12px); }
+  .game-frame.is-playing .game-stage { margin-top: auto; margin-bottom: auto; }
+  .game-toast { position: fixed !important; top: calc(env(safe-area-inset-top, 0px) + 8px) !important; max-width: 94% !important; font-size: 12px !important; }
+  .dock .dock-towers button { min-height: 72px; padding: 10px 4px !important; }
+  .dock .dock-skills { width: 100%; }
+  .dock .dock-skills > button { flex: 1; justify-content: center; min-height: 48px; }
+}
+
+/* Điện thoại ngang nhỏ (<= 760px): rút gọn HUD cho vừa một hàng */
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 760px) {
+  .game-root { --dock: 172px; }
+  .hud-bar > div:first-child > div:last-child { display: none; }
+  .hud-bar > div:nth-child(2) > div { padding-left: 6px !important; padding-right: 6px !important; }
+  .hud-bar > div:nth-child(2) > div:last-child { min-width: 70px !important; }
+  .hud-bar { gap: 4px !important; }
+  .hud-bar > div:nth-child(2) { gap: 4px !important; }
+  .hud-bar > div:nth-child(3) { gap: 4px !important; }
+  .hud-bar button { padding-left: 7px !important; padding-right: 7px !important; font-size: 11px !important; }
+  .hud-bar > div:nth-child(2) > div:last-child span:first-child { font-size: 9px; }
+  .dock .dock-skills { flex-direction: column; }
+}
